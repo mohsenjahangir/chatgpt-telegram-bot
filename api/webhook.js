@@ -88,11 +88,32 @@ async function whileThinking(chatId, token, task) {
   }
 }
 
+function currentDateReply(text) {
+  const value = (text || "").trim().replace(/[؟?!。，,]+$/u, "").replace(/\s+/g, " ");
+  const timeZone = process.env.BOT_TIME_ZONE || "Asia/Tehran";
+  const isWeekdayQuestion = /^(امروز\s*)?(چه\s*روزیه|چه\s*روزی\s*است|روز\s*چنده|چندشنبه\s*است|چندشنبه\s*ایم)$/u.test(value);
+  const isDateQuestion = /^(امروز\s*)?(چندمه|چندم\s*است|تاریخ\s*(امروز\s*)?(چیه|چندمه|چندم\s*است)|امروز\s*چنده)$/u.test(value);
+  if (!isWeekdayQuestion && !isDateQuestion) return null;
+
+  const parts = new Intl.DateTimeFormat("fa-IR-u-ca-persian-nu-arabext", {
+    timeZone,
+    ...(isWeekdayQuestion ? { weekday: "long" } : { day: "numeric", month: "long", year: "numeric" }),
+  }).formatToParts(new Date());
+  const part = (type) => parts.find((item) => item.type === type)?.value || "";
+  if (isWeekdayQuestion) return \`امروز \${part("weekday")} است.\`;
+  return \`امروز \${part("day")} \${part("month")} \${part("year")} است.\`;
+}
+
 async function handleMessage(message, token) {
   const chatId = message.chat?.id;
   if (!chatId) return;
 
   const text = normalizeText(message.text || message.caption || "");
+  const dateReply = currentDateReply(text);
+  if (dateReply) {
+    await sendText(chatId, dateReply, token);
+    return;
+  }
   if (text === "/start" || text.startsWith("/start@")) {
     await sendText(chatId,
       "Hi! I'm an AI assistant. Send me a message to chat, use /image followed by a prompt to create an image, or send me a photo to analyze it.\n\nUse /help to see the commands.",
