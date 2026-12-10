@@ -7,6 +7,31 @@ const MAX_UPDATE_AGE_SECONDS = 60 * 60;
 const TYPING_REFRESH_MS = 4_000;
 const THINKING_REFRESH_MS = 900;
 
+// Best-effort per-chat history. Vercel may recycle function instances, so this cache
+// improves follow-ups on warm instances but is not durable storage.
+const conversations = new Map();
+const MAX_HISTORY_MESSAGES = 12;
+const MAX_CONVERSATIONS = 500;
+
+function conversationFor(chatId, userText) {
+  let history = conversations.get(chatId) || [];
+  history.push({ role: "user", content: userText });
+  history = history.slice(-MAX_HISTORY_MESSAGES);
+  conversations.delete(chatId);
+  conversations.set(chatId, history);
+  while (conversations.size > MAX_CONVERSATIONS) {
+    conversations.delete(conversations.keys().next().value);
+  }
+  return history;
+}
+
+function rememberAssistant(chatId, answer) {
+  const history = conversations.get(chatId);
+  if (!history) return;
+  history.push({ role: "assistant", content: answer });
+  conversations.set(chatId, history.slice(-MAX_HISTORY_MESSAGES));
+}
+
 function json(res, status, body) {
   res.statusCode = status;
   res.setHeader("content-type", "application/json; charset=utf-8");
@@ -111,10 +136,12 @@ async function handleMessage(message, token) {
 
   if (text) {
     const deliver = await whileThinking(chatId, token, async () => {
+      const history = conversationFor(chatId, text);
       const answer = await generateText([
         { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: text },
+        ...history,
       ]);
+      rememberAssistant(chatId, answer);
       return () => sendText(chatId, answer, token);
     });
     await deliver();
