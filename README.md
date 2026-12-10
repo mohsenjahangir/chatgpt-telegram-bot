@@ -1,5 +1,14 @@
 # ChatGPT Telegram Bot
 
+> **Portfolio project — currently paused.** The public Vercel deployment has been paused to reserve shared Cloudflare Workers AI free-tier capacity for the higher-priority AI news publishing project. The source code is preserved here as a demonstration of serverless backend development and third-party AI integration. It is not currently available as a live public bot.
+
+## Portfolio overview
+
+A serverless, AI-powered Telegram assistant built with JavaScript and deployed on Vercel. It integrates Telegram webhooks with Cloudflare Workers AI to support conversational text responses, image generation, photo analysis, OCR, and image editing. The project demonstrates API orchestration, webhook security, serverless architecture, environment-based secret management, input validation, and provider error handling.
+
+**Status:** Source code retained; public production deployment paused. Provider quotas and costs must be reviewed before reactivation or public-scale use.
+
+
 A serverless Telegram bot that provides text chat, AI image generation, and photo analysis using Cloudflare Workers AI. The webhook is hosted on Vercel.
 
 > **Cost policy:** This project is designed to run within provider free tiers. It does not automatically upgrade plans, enable billing, or fall back to paid providers. Free-tier quotas and provider policies can change; verify current limits before deployment.
