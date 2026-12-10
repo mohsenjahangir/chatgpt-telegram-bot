@@ -100,8 +100,8 @@ function currentDateReply(text) {
     ...(isWeekdayQuestion ? { weekday: "long" } : { day: "numeric", month: "long", year: "numeric" }),
   }).formatToParts(new Date());
   const part = (type) => parts.find((item) => item.type === type)?.value || "";
-  if (isWeekdayQuestion) return \`امروز \${part("weekday")} است.\`;
-  return \`امروز \${part("day")} \${part("month")} \${part("year")} است.\`;
+  if (isWeekdayQuestion) return `امروز ${part("weekday")} است.`;
+  return `امروز ${part("day")} ${part("month")} ${part("year")} است.`;
 }
 
 async function handleMessage(message, token) {
