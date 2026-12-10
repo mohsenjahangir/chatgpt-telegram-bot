@@ -248,7 +248,10 @@ export default async function handler(req, res) {
     const chatId = req.body?.message?.chat?.id;
     if (chatId) {
       try {
-        await sendText(chatId, "I couldn't complete that request. Please try again later.", token);
+        const userMessage = error.message?.startsWith("AI_RATE_LIMIT:")
+        ? "The AI service is temporarily limiting requests or its available usage quota has been reached. Please try again a little later."
+        : "Something went wrong while processing that message. Please try again.";
+      await sendText(chatId, userMessage, token);
       } catch (sendError) {
         console.error("Telegram error reply failed", { message: sendError.message });
       }
