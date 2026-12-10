@@ -1,6 +1,6 @@
 import { isValidTelegramWebhook } from "../lib/security.js";
 import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt } from "../lib/prompts.js";
-import { sendText, sendPhoto, downloadTelegramPhoto, telegram } from "../lib/telegram.js";
+import { sendText, sendPhoto, downloadTelegramPhoto } from "../lib/telegram.js";
 import { generateText, generateImage, analyzePhoto } from "../lib/cloudflare.js";
 
 const MAX_UPDATE_AGE_SECONDS = 60 * 60;
@@ -12,7 +12,8 @@ function json(res, status, body) {
 }
 
 function chooseLargestPhoto(photos = []) {
-  return [...photos].sort((a, b) => (b.file_size || b.width * b.height || 0) - (a.file_size || a.width * a.height || 0)).at(-1);
+  const score = (photo) => photo.file_size || (photo.width || 0) * (photo.height || 0);
+  return [...photos].sort((a, b) => score(a) - score(b)).at(-1);
 }
 
 async function handleMessage(message, token) {
@@ -33,11 +34,16 @@ async function handleMessage(message, token) {
     return;
   }
 
+  if (/^\/image(?:@\w+)?(?:\s|$)/i.test(text) && !extractImagePrompt(text)) {
+    await sendText(chatId, "Add a prompt after /image. Example: /image a cinematic mountain landscape", token);
+    return;
+  }
+
   const imagePrompt = extractImagePrompt(text);
   if (imagePrompt) {
     await sendText(chatId, "Generating your image…", token);
     const image = await generateImage(imagePrompt);
-    await sendPhoto(chatId, image, "generated-image.jpg", token);
+    await sendPhoto(chatId, image, "generated-image.png", token);
     return;
   }
 
@@ -94,7 +100,6 @@ export default async function handler(req, res) {
         console.error("Telegram error reply failed", { message: sendError.message });
       }
     }
-    // Acknowledge the update to avoid Telegram retry storms. The user receives a safe error message where possible.
     return json(res, 200, { ok: true, handled: false });
   }
 }
