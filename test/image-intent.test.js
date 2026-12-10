@@ -56,3 +56,13 @@ test("cleans photo command prefixes without losing the instruction", () => {
   assert.equal(cleanPhotoInstruction("/edit remove the background"), "remove the background");
   assert.equal(cleanPhotoInstruction("/ocr"), "");
 });
+
+
+import { refersToRecentImage } from "../lib/prompts.js";
+
+test("recognizes follow-ups referring to a recent generated or uploaded image", () => {
+  assert.equal(refersToRecentImage("What is in this picture?"), true);
+  assert.equal(refersToRecentImage("Tell me about the image you generated"), true);
+  assert.equal(refersToRecentImage("این عکسی که ساختی چیه؟"), true);
+  assert.equal(refersToRecentImage("What is the capital of Germany?"), false);
+});
