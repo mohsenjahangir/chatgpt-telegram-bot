@@ -25,7 +25,7 @@ test("extracts Persian image requests", () => {
 });
 
 test("does not classify ordinary questions as image requests", () => {
-  assert.equal(mayBeImageRequest("Why do people like futuristic city artwork?"), true);
+  assert.equal(mayBeImageRequest("Why do people like futuristic city artwork?"), false);
   assert.equal(mayBeImageRequest("What is the capital of Germany?"), false);
 });
 
