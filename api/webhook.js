@@ -1,7 +1,7 @@
 import { isValidTelegramWebhook } from "../lib/security.js";
-import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt, mayBeImageRequest } from "../lib/prompts.js";
-import { sendText, sendPhoto, sendChatAction, editText, deleteMessage, downloadTelegramPhoto } from "../lib/telegram.js";
-import { generateText, generateImage, analyzePhoto, classifyImageRequest } from "../lib/cloudflare.js";
+import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt, mayBeImageRequest, photoTask, cleanPhotoInstruction } from "../lib/prompts.js";
+import { sendText, sendPhoto, sendChatAction, editText, deleteMessage, downloadTelegramPhoto, downloadTelegramFile } from "../lib/telegram.js";
+import { generateText, generateImage, analyzePhoto, editPhoto, classifyImageRequest } from "../lib/cloudflare.js";
 
 const MAX_UPDATE_AGE_SECONDS = 60 * 60;
 const TYPING_REFRESH_MS = 4_000;
@@ -122,7 +122,7 @@ async function handleMessage(message, token) {
   }
   if (text === "/help" || text.startsWith("/help@")) {
     await sendText(chatId,
-      "How to use me:\n• Send a text message to chat.\n• Use /image a cinematic mountain landscape to generate an image.\n• Send a photo with an optional question to analyze it.\n\nCommands: /start, /help, /image <prompt>.",
+      "How to use me:\n• Chat normally.\n• /image <prompt> creates an image.\n• Send a photo with a question to analyze it.\n• Reply to a photo with /edit <instruction> or say what to change.\n• Reply with /ocr to extract text.\n\nI can analyze photos, read text in images, and edit uploaded or generated images.",
       token);
     return;
   }
@@ -132,9 +132,47 @@ async function handleMessage(message, token) {
     return;
   }
 
+  // Route media before text-only image generation. Telegram includes the replied-to
+  // message in updates, so generated photos remain available after cold starts.
+  const replied = message.reply_to_message;
+  const currentPhoto = chooseLargestPhoto(message.photo || []);
+  const repliedPhoto = chooseLargestPhoto(replied?.photo || []);
+  const currentImageDocument = message.document && /^image\//i.test(message.document.mime_type || "");
+  const repliedImageDocument = replied?.document && /^image\//i.test(replied.document.mime_type || "");
+  const media = currentPhoto
+    ? { fileId: currentPhoto.file_id, size: currentPhoto.file_size, isPhoto: true }
+    : currentImageDocument
+      ? { fileId: message.document.file_id, size: message.document.file_size }
+      : repliedPhoto
+        ? { fileId: repliedPhoto.file_id, size: repliedPhoto.file_size }
+        : repliedImageDocument
+          ? { fileId: replied.document.file_id, size: replied.document.file_size }
+          : null;
+
+  if (media) {
+    const task = photoTask(text);
+    const instruction = cleanPhotoInstruction(text);
+    const deliver = await whileThinking(chatId, token, async () => {
+      if (media.size && media.size > MAX_PHOTO_BYTES) throw new Error("Photo is too large. Please send an image under 10 MB.");
+      const bytes = media.isPhoto
+        ? await downloadTelegramPhoto(media.fileId, token, MAX_PHOTO_BYTES)
+        : await downloadTelegramFile(media.fileId, token, MAX_PHOTO_BYTES);
+      if (task === "edit") {
+        if (!instruction) throw new Error("Tell me what you want changed. Example: /edit replace the background with a beach.");
+        const edited = await editPhoto(bytes, instruction);
+        return () => sendPhoto(chatId, edited, "edited-image.png", token, "Edited image");
+      }
+      const question = task === "ocr"
+        ? (instruction || "Extract all visible text from this image exactly. Preserve line breaks and original language. Do not summarize.")
+        : (instruction || "Describe this photo accurately, identify visible objects and text, and answer the user's question. Do not guess.");
+      const answer = await analyzePhoto(bytes, question);
+      return () => sendText(chatId, answer, token);
+    });
+    await deliver();
+    return;
+  }
+
   let imagePrompt = extractImagePrompt(text);
-  // Use the language model only for likely visual requests that the deterministic
-  // parser did not understand. Ordinary chat avoids an extra inference call.
   if (!imagePrompt && text && mayBeImageRequest(text)) {
     try {
       const routed = await classifyImageRequest(text);
@@ -146,25 +184,12 @@ async function handleMessage(message, token) {
   if (imagePrompt) {
     const deliver = await whileThinking(chatId, token, async () => {
       const image = await generateImage(imagePrompt);
-      return () => sendPhoto(chatId, image, "generated-image.png", token);
+      const caption = `Generated image · Prompt: ${imagePrompt}`.slice(0, 1024);
+      return () => sendPhoto(chatId, image, "generated-image.png", token, caption);
     });
     await deliver();
     return;
   }
-
-  if (message.photo?.length) {
-    const deliver = await whileThinking(chatId, token, async () => {
-      const photo = chooseLargestPhoto(message.photo);
-      if (!photo?.file_id) throw new Error("Telegram photo attachment is unavailable");
-      const bytes = await downloadTelegramPhoto(photo.file_id, token, MAX_PHOTO_BYTES);
-      const question = text || "Describe this photo and point out its main details.";
-      const answer = await analyzePhoto(bytes, question);
-      return () => sendText(chatId, answer, token);
-    });
-    await deliver();
-    return;
-  }
-
   if (text) {
     const deliver = await whileThinking(chatId, token, async () => {
       const history = conversationFor(chatId, text);
