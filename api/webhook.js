@@ -82,7 +82,7 @@ async function handleMessage(message, token) {
     return;
   }
 
-  if (/^\\/image(?:@\\w+)?(?:\\s|$)/i.test(text) && !extractImagePrompt(text)) {
+  if (/^\/image(?:@\w+)?(?:\s|$)/i.test(text) && !extractImagePrompt(text)) {
     await sendText(chatId, "Add a prompt after /image. Example: /image a cinematic mountain landscape", token);
     return;
   }
