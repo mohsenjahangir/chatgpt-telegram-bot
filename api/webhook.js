@@ -1,7 +1,7 @@
 import { isValidTelegramWebhook } from "../lib/security.js";
-import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt } from "../lib/prompts.js";
+import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt, mayBeImageRequest } from "../lib/prompts.js";
 import { sendText, sendPhoto, sendChatAction, editText, deleteMessage, downloadTelegramPhoto } from "../lib/telegram.js";
-import { generateText, generateImage, analyzePhoto } from "../lib/cloudflare.js";
+import { generateText, generateImage, analyzePhoto, classifyImageRequest } from "../lib/cloudflare.js";
 
 const MAX_UPDATE_AGE_SECONDS = 60 * 60;
 const TYPING_REFRESH_MS = 4_000;
@@ -132,7 +132,17 @@ async function handleMessage(message, token) {
     return;
   }
 
-  const imagePrompt = extractImagePrompt(text);
+  let imagePrompt = extractImagePrompt(text);
+  // Use the language model only for likely visual requests that the deterministic
+  // parser did not understand. Ordinary chat avoids an extra inference call.
+  if (!imagePrompt && text && mayBeImageRequest(text)) {
+    try {
+      const routed = await classifyImageRequest(text);
+      if (routed?.intent === "image") imagePrompt = routed.prompt;
+    } catch (error) {
+      console.error("Image intent classification failed; falling back to chat", { message: error.message });
+    }
+  }
   if (imagePrompt) {
     const deliver = await whileThinking(chatId, token, async () => {
       const image = await generateImage(imagePrompt);
