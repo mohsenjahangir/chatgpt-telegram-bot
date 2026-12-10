@@ -10,5 +10,8 @@
     "test": "node --test",
     "check": "node --check api/webhook.js && node --check api/setup.js && node --check lib/security.js && node --check lib/prompts.js && node --check lib/cloudflare.js && node --check lib/telegram.js"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "sharp": "^0.34.5"
+  }
 }
