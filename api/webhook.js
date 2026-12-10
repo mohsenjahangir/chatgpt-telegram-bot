@@ -126,13 +126,13 @@ async function handleMessage(message, token) {
   }
   if (text === "/start" || text.startsWith("/start@")) {
     await sendText(chatId,
-      "Hi! I'm an AI assistant. Send me a message to chat, use /image followed by a prompt to create an image, or send me a photo to analyze it.\n\nUse /help to see the commands.",
+      "Hi! I'm your AI assistant. Just chat naturally, describe an image you want me to create, or send me a photo and tell me what to do with it.",
       token);
     return;
   }
   if (text === "/help" || text.startsWith("/help@")) {
     await sendText(chatId,
-      "How to use me:\n• Chat normally.\n• /image <prompt> creates an image.\n• Send a photo with a question to analyze it.\n• Reply to a photo with /edit <instruction> or say what to change.\n• Reply with /ocr to extract text.\n\nI can analyze photos, read text in images, and edit uploaded or generated images.",
+      "Just talk to me naturally. Examples:\n• “Create a cinematic photo of a red fox in the snow.”\n• Send a photo and ask “What is this?”\n• Send or reply to a photo and say “Remove the background” or “Make it brighter.”\n• Ask “Read the text in this image.”\n\nI can chat, create images, analyze photos, extract text, and edit images. No special commands needed.",
       token);
     return;
   }
