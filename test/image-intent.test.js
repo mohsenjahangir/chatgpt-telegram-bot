@@ -33,3 +33,7 @@ test("opens the AI classification gate for unfamiliar visual subjects", () => {
   assert.equal(mayBeImageRequest("Create a steampunk submarine shaped like a violin"), true);
   assert.equal(mayBeImageRequest("Draw my idea for a new board game"), true);
 });
+test("routes Persian image descriptions without an explicit creation verb", () => {
+  assert.equal(mayBeImageRequest("عکس پزشکیان که سوار خر شده"), true);
+  assert.equal(mayBeImageRequest("یه تصویر از یک شهر آینده‌نگر"), true);
+});
