@@ -1,0 +1,14 @@
+{
+  "name": "chatgpt-telegram-bot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check api/webhook.js && node --check api/setup.js && node --check lib/cloudflare.js && node --check lib/telegram.js"
+  },
+  "license": "MIT"
+}
