@@ -1,9 +1,10 @@
 import { isValidTelegramWebhook } from "../lib/security.js";
 import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt } from "../lib/prompts.js";
-import { sendText, sendPhoto, downloadTelegramPhoto } from "../lib/telegram.js";
+import { sendText, sendPhoto, sendChatAction, downloadTelegramPhoto } from "../lib/telegram.js";
 import { generateText, generateImage, analyzePhoto } from "../lib/cloudflare.js";
 
 const MAX_UPDATE_AGE_SECONDS = 60 * 60;
+const TYPING_REFRESH_MS = 4_000;
 
 function json(res, status, body) {
   res.statusCode = status;
@@ -14,6 +15,21 @@ function json(res, status, body) {
 function chooseLargestPhoto(photos = []) {
   const score = (photo) => photo.file_size || (photo.width || 0) * (photo.height || 0);
   return [...photos].sort((a, b) => score(a) - score(b)).at(-1);
+}
+
+async function whileTyping(chatId, token, task) {
+  await sendChatAction(chatId, "typing", token);
+  const interval = setInterval(() => {
+    sendChatAction(chatId, "typing", token).catch((error) => {
+      console.error("Telegram typing status failed", { message: error.message });
+    });
+  }, TYPING_REFRESH_MS);
+
+  try {
+    return await task();
+  } finally {
+    clearInterval(interval);
+  }
 }
 
 async function handleMessage(message, token) {
@@ -41,28 +57,33 @@ async function handleMessage(message, token) {
 
   const imagePrompt = extractImagePrompt(text);
   if (imagePrompt) {
-    await sendText(chatId, "Generating your image…", token);
-    const image = await generateImage(imagePrompt);
-    await sendPhoto(chatId, image, "generated-image.png", token);
+    await whileTyping(chatId, token, async () => {
+      const image = await generateImage(imagePrompt);
+      await sendPhoto(chatId, image, "generated-image.png", token);
+    });
     return;
   }
 
   if (message.photo?.length) {
-    const photo = chooseLargestPhoto(message.photo);
-    if (!photo?.file_id) throw new Error("Telegram photo attachment is unavailable");
-    const bytes = await downloadTelegramPhoto(photo.file_id, token, MAX_PHOTO_BYTES);
-    const question = text || "Describe this photo and point out its main details.";
-    const answer = await analyzePhoto(bytes, question);
-    await sendText(chatId, answer, token);
+    await whileTyping(chatId, token, async () => {
+      const photo = chooseLargestPhoto(message.photo);
+      if (!photo?.file_id) throw new Error("Telegram photo attachment is unavailable");
+      const bytes = await downloadTelegramPhoto(photo.file_id, token, MAX_PHOTO_BYTES);
+      const question = text || "Describe this photo and point out its main details.";
+      const answer = await analyzePhoto(bytes, question);
+      await sendText(chatId, answer, token);
+    });
     return;
   }
 
   if (text) {
-    const answer = await generateText([
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: text },
-    ]);
-    await sendText(chatId, answer, token);
+    await whileTyping(chatId, token, async () => {
+      const answer = await generateText([
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: text },
+      ]);
+      await sendText(chatId, answer, token);
+    });
     return;
   }
 
