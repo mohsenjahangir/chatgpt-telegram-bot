@@ -1,10 +1,11 @@
 import { isValidTelegramWebhook } from "../lib/security.js";
 import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt } from "../lib/prompts.js";
-import { sendText, sendPhoto, sendChatAction, downloadTelegramPhoto } from "../lib/telegram.js";
+import { sendText, sendPhoto, sendChatAction, editText, deleteMessage, downloadTelegramPhoto } from "../lib/telegram.js";
 import { generateText, generateImage, analyzePhoto } from "../lib/cloudflare.js";
 
 const MAX_UPDATE_AGE_SECONDS = 60 * 60;
 const TYPING_REFRESH_MS = 4_000;
+const THINKING_REFRESH_MS = 900;
 
 function json(res, status, body) {
   res.statusCode = status;
@@ -17,18 +18,49 @@ function chooseLargestPhoto(photos = []) {
   return [...photos].sort((a, b) => score(a) - score(b)).at(-1);
 }
 
-async function whileTyping(chatId, token, task) {
-  await sendChatAction(chatId, "typing", token);
-  const interval = setInterval(() => {
-    sendChatAction(chatId, "typing", token).catch((error) => {
-      console.error("Telegram typing status failed", { message: error.message });
-    });
-  }, TYPING_REFRESH_MS);
+async function whileThinking(chatId, token, task) {
+  let statusMessage;
+  try {
+    statusMessage = await sendText(chatId, "Thinking", token);
+  } catch (error) {
+    console.error("Telegram thinking message failed", { message: error.message });
+  }
+
+  try {
+    await sendChatAction(chatId, "typing", token);
+  } catch (error) {
+    console.error("Telegram typing status failed", { message: error.message });
+  }
+
+  let dots = 0;
+  let updating = false;
+  const interval = setInterval(async () => {
+    if (updating) return;
+    updating = true;
+    try {
+      if (statusMessage?.message_id) {
+        dots = (dots + 1) % 4;
+        await editText(chatId, statusMessage.message_id, `Thinking${".".repeat(dots)}`, token);
+      }
+      await sendChatAction(chatId, "typing", token);
+    } catch (error) {
+      console.error("Telegram thinking animation update failed", { message: error.message });
+    } finally {
+      updating = false;
+    }
+  }, THINKING_REFRESH_MS);
 
   try {
     return await task();
   } finally {
     clearInterval(interval);
+    if (statusMessage?.message_id) {
+      try {
+        await deleteMessage(chatId, statusMessage.message_id, token);
+      } catch (error) {
+        console.error("Telegram thinking message cleanup failed", { message: error.message });
+      }
+    }
   }
 }
 
@@ -50,40 +82,43 @@ async function handleMessage(message, token) {
     return;
   }
 
-  if (/^\/image(?:@\w+)?(?:\s|$)/i.test(text) && !extractImagePrompt(text)) {
+  if (/^\\/image(?:@\\w+)?(?:\\s|$)/i.test(text) && !extractImagePrompt(text)) {
     await sendText(chatId, "Add a prompt after /image. Example: /image a cinematic mountain landscape", token);
     return;
   }
 
   const imagePrompt = extractImagePrompt(text);
   if (imagePrompt) {
-    await whileTyping(chatId, token, async () => {
+    const deliver = await whileThinking(chatId, token, async () => {
       const image = await generateImage(imagePrompt);
-      await sendPhoto(chatId, image, "generated-image.png", token);
+      return () => sendPhoto(chatId, image, "generated-image.png", token);
     });
+    await deliver();
     return;
   }
 
   if (message.photo?.length) {
-    await whileTyping(chatId, token, async () => {
+    const deliver = await whileThinking(chatId, token, async () => {
       const photo = chooseLargestPhoto(message.photo);
       if (!photo?.file_id) throw new Error("Telegram photo attachment is unavailable");
       const bytes = await downloadTelegramPhoto(photo.file_id, token, MAX_PHOTO_BYTES);
       const question = text || "Describe this photo and point out its main details.";
       const answer = await analyzePhoto(bytes, question);
-      await sendText(chatId, answer, token);
+      return () => sendText(chatId, answer, token);
     });
+    await deliver();
     return;
   }
 
   if (text) {
-    await whileTyping(chatId, token, async () => {
+    const deliver = await whileThinking(chatId, token, async () => {
       const answer = await generateText([
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: text },
       ]);
-      await sendText(chatId, answer, token);
+      return () => sendText(chatId, answer, token);
     });
+    await deliver();
     return;
   }
 
