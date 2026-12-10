@@ -9,7 +9,8 @@ A serverless Telegram bot that provides text chat, AI image generation, and phot
 - Telegram webhook with a shared-secret verification header.
 - Text chat through Cloudflare's OpenAI-compatible Workers AI endpoint.
 - Image generation through `@cf/black-forest-labs/flux-1-schnell`.
-- Photo analysis through `@cf/meta/llama-3.2-11b-vision-instruct`.
+- Photo analysis and OCR through `@cf/meta/llama-3.2-11b-vision-instruct`.
+- Image-to-image editing through `@cf/black-forest-labs/flux-2-klein-4b`.
 - `/start`, `/help`, and `/image <prompt>` commands.
 - Server-side credentials only; no secrets committed to the repository.
 
