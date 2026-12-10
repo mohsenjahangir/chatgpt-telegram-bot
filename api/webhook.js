@@ -1,5 +1,5 @@
 import { isValidTelegramWebhook } from "../lib/security.js";
-import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt, mayBeImageRequest, photoTask, cleanPhotoInstruction } from "../lib/prompts.js";
+import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt, mayBeImageRequest, photoTask, cleanPhotoInstruction, refersToRecentImage } from "../lib/prompts.js";
 import { sendText, sendPhoto, sendChatAction, editText, deleteMessage, downloadTelegramPhoto, downloadTelegramFile } from "../lib/telegram.js";
 import { generateText, generateImage, analyzePhoto, editPhoto, classifyImageRequest } from "../lib/cloudflare.js";
 
@@ -12,6 +12,16 @@ const THINKING_REFRESH_MS = 900;
 const conversations = new Map();
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_CONVERSATIONS = 500;
+const lastVisuals = new Map();
+const MAX_VISUAL_CONTEXTS = 500;
+const VISUAL_CONTEXT_TTL_MS = 60 * 60 * 1000;
+
+function rememberVisual(chatId, fileId, prompt = "") {
+  if (!fileId) return;
+  lastVisuals.delete(chatId);
+  lastVisuals.set(chatId, { fileId, prompt, savedAt: Date.now() });
+  while (lastVisuals.size > MAX_VISUAL_CONTEXTS) lastVisuals.delete(lastVisuals.keys().next().value);
+}
 
 function conversationFor(chatId, userText) {
   let history = conversations.get(chatId) || [];
@@ -139,6 +149,8 @@ async function handleMessage(message, token) {
   const repliedPhoto = chooseLargestPhoto(replied?.photo || []);
   const currentImageDocument = message.document && /^image\//i.test(message.document.mime_type || "");
   const repliedImageDocument = replied?.document && /^image\//i.test(replied.document.mime_type || "");
+  const cachedVisual = lastVisuals.get(chatId);
+  const usableCachedVisual = cachedVisual && Date.now() - cachedVisual.savedAt < VISUAL_CONTEXT_TTL_MS && refersToRecentImage(text) ? cachedVisual : null;
   const media = currentPhoto
     ? { fileId: currentPhoto.file_id, size: currentPhoto.file_size, isPhoto: true }
     : currentImageDocument
@@ -147,7 +159,9 @@ async function handleMessage(message, token) {
         ? { fileId: repliedPhoto.file_id, size: repliedPhoto.file_size }
         : repliedImageDocument
           ? { fileId: replied.document.file_id, size: replied.document.file_size }
-          : null;
+          : usableCachedVisual
+            ? { fileId: usableCachedVisual.fileId }
+            : null;
 
   if (media) {
     const task = photoTask(text);
@@ -157,10 +171,11 @@ async function handleMessage(message, token) {
       const bytes = media.isPhoto
         ? await downloadTelegramPhoto(media.fileId, token, MAX_PHOTO_BYTES)
         : await downloadTelegramFile(media.fileId, token, MAX_PHOTO_BYTES);
+      rememberVisual(chatId, media.fileId, text);
       if (task === "edit") {
         if (!instruction) throw new Error("Tell me what you want changed. Example: /edit replace the background with a beach.");
         const edited = await editPhoto(bytes, instruction);
-        return () => sendPhoto(chatId, edited, "edited-image.png", token, "Edited image");
+        return async () => { const sent = await sendPhoto(chatId, edited, "edited-image.png", token, "Edited image"); rememberVisual(chatId, sent.photo?.at(-1)?.file_id); };
       }
       const question = task === "ocr"
         ? (instruction || "Extract all visible text from this image exactly. Preserve line breaks and original language. Do not summarize.")
@@ -185,7 +200,7 @@ async function handleMessage(message, token) {
     const deliver = await whileThinking(chatId, token, async () => {
       const image = await generateImage(imagePrompt);
       const caption = `Generated image · Prompt: ${imagePrompt}`.slice(0, 1024);
-      return () => sendPhoto(chatId, image, "generated-image.png", token, caption);
+      return async () => { const sent = await sendPhoto(chatId, image, "generated-image.png", token, caption); rememberVisual(chatId, sent.photo?.at(-1)?.file_id, imagePrompt); };
     });
     await deliver();
     return;
