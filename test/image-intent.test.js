@@ -37,3 +37,22 @@ test("routes Persian image descriptions without an explicit creation verb", () =
   assert.equal(mayBeImageRequest("عکس پزشکیان که سوار خر شده"), true);
   assert.equal(mayBeImageRequest("یه تصویر از یک شهر آینده‌نگر"), true);
 });
+
+
+import { photoTask, cleanPhotoInstruction } from "../lib/prompts.js";
+
+test("routes uploaded photo requests to analysis, OCR, or editing", () => {
+  assert.equal(photoTask("What is in this picture?"), "analyze");
+  assert.equal(photoTask("/ocr"), "ocr");
+  assert.equal(photoTask("Extract all text from this image"), "ocr");
+  assert.equal(photoTask("Convert this picture to text"), "ocr");
+  assert.equal(photoTask("/edit remove the background"), "edit");
+  assert.equal(photoTask("Change the background of this photo"), "edit");
+  assert.equal(photoTask("این عکس رو به متن تبدیل کن"), "ocr");
+  assert.equal(photoTask("پس زمینه عکس رو عوض کن"), "edit");
+});
+
+test("cleans photo command prefixes without losing the instruction", () => {
+  assert.equal(cleanPhotoInstruction("/edit remove the background"), "remove the background");
+  assert.equal(cleanPhotoInstruction("/ocr"), "");
+});
