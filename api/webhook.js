@@ -33,27 +33,26 @@ async function whileThinking(chatId, token, task) {
   }
 
   let dots = 0;
-  let updating = false;
-  const interval = setInterval(async () => {
-    if (updating) return;
-    updating = true;
-    try {
-      if (statusMessage?.message_id) {
-        dots = (dots + 1) % 4;
-        await editText(chatId, statusMessage.message_id, `Thinking${".".repeat(dots)}`, token);
+  let updateInFlight = Promise.resolve();
+  const interval = setInterval(() => {
+    updateInFlight = updateInFlight.then(async () => {
+      try {
+        if (statusMessage?.message_id) {
+          dots = (dots + 1) % 4;
+          await editText(chatId, statusMessage.message_id, `Thinking${".".repeat(dots)}`, token);
+        }
+        await sendChatAction(chatId, "typing", token);
+      } catch (error) {
+        console.error("Telegram thinking animation update failed", { message: error.message });
       }
-      await sendChatAction(chatId, "typing", token);
-    } catch (error) {
-      console.error("Telegram thinking animation update failed", { message: error.message });
-    } finally {
-      updating = false;
-    }
+    });
   }, THINKING_REFRESH_MS);
 
   try {
     return await task();
   } finally {
     clearInterval(interval);
+    await updateInFlight;
     if (statusMessage?.message_id) {
       try {
         await deleteMessage(chatId, statusMessage.message_id, token);
