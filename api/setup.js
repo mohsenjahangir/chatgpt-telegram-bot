@@ -21,8 +21,8 @@ export default async function handler(req, res) {
   }
 
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const webhookUrl = process.env.WEBHOOK_URL;
-  if (!token || !webhookUrl || !/^https:\/\//i.test(webhookUrl)) {
+  const webhookUrl = process.env.WEBHOOK_URL || "https://chatgpt-telegram-bot-sable.vercel.app/api/webhook";
+  if (!token || !/^https:\/\//i.test(webhookUrl)) {
     return res.status(500).json({ ok: false, error: "Telegram token or HTTPS webhook URL is not configured" });
   }
 
