@@ -1,0 +1,100 @@
+import { isValidTelegramWebhook } from "../lib/security.js";
+import { SYSTEM_PROMPT, MAX_PHOTO_BYTES, normalizeText, extractImagePrompt } from "../lib/prompts.js";
+import { sendText, sendPhoto, downloadTelegramPhoto, telegram } from "../lib/telegram.js";
+import { generateText, generateImage, analyzePhoto } from "../lib/cloudflare.js";
+
+const MAX_UPDATE_AGE_SECONDS = 60 * 60;
+
+function json(res, status, body) {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json; charset=utf-8");
+  res.end(JSON.stringify(body));
+}
+
+function chooseLargestPhoto(photos = []) {
+  return [...photos].sort((a, b) => (b.file_size || b.width * b.height || 0) - (a.file_size || a.width * a.height || 0)).at(-1);
+}
+
+async function handleMessage(message, token) {
+  const chatId = message.chat?.id;
+  if (!chatId) return;
+
+  const text = normalizeText(message.text || message.caption || "");
+  if (text === "/start" || text.startsWith("/start@")) {
+    await sendText(chatId,
+      "Hi! I'm an AI assistant. Send me a message to chat, use /image followed by a prompt to create an image, or send me a photo to analyze it.\n\nUse /help to see the commands.",
+      token);
+    return;
+  }
+  if (text === "/help" || text.startsWith("/help@")) {
+    await sendText(chatId,
+      "How to use me:\n• Send a text message to chat.\n• Use /image a cinematic mountain landscape to generate an image.\n• Send a photo with an optional question to analyze it.\n\nCommands: /start, /help, /image <prompt>.",
+      token);
+    return;
+  }
+
+  const imagePrompt = extractImagePrompt(text);
+  if (imagePrompt) {
+    await sendText(chatId, "Generating your image…", token);
+    const image = await generateImage(imagePrompt);
+    await sendPhoto(chatId, image, "generated-image.jpg", token);
+    return;
+  }
+
+  if (message.photo?.length) {
+    const photo = chooseLargestPhoto(message.photo);
+    if (!photo?.file_id) throw new Error("Telegram photo attachment is unavailable");
+    const bytes = await downloadTelegramPhoto(photo.file_id, token, MAX_PHOTO_BYTES);
+    const question = text || "Describe this photo and point out its main details.";
+    const answer = await analyzePhoto(bytes, question);
+    await sendText(chatId, answer, token);
+    return;
+  }
+
+  if (text) {
+    const answer = await generateText([
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: text },
+    ]);
+    await sendText(chatId, answer, token);
+    return;
+  }
+
+  await sendText(chatId, "I can help with text, images, and photo analysis. Send /help for instructions.", token);
+}
+
+export default async function handler(req, res) {
+  if (req.method !== "POST") {
+    res.setHeader("allow", "POST");
+    return json(res, 405, { ok: false, error: "Method not allowed" });
+  }
+
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  if (!isValidTelegramWebhook(req, secret)) {
+    return json(res, 401, { ok: false, error: "Unauthorized" });
+  }
+
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return json(res, 500, { ok: false, error: "Bot is not configured" });
+
+  try {
+    const update = req.body || {};
+    if (update.message?.date && Math.floor(Date.now() / 1000) - update.message.date > MAX_UPDATE_AGE_SECONDS) {
+      return json(res, 200, { ok: true, ignored: "stale_update" });
+    }
+    if (update.message) await handleMessage(update.message, token);
+    return json(res, 200, { ok: true });
+  } catch (error) {
+    console.error("Telegram update failed", { message: error.message });
+    const chatId = req.body?.message?.chat?.id;
+    if (chatId) {
+      try {
+        await sendText(chatId, "I couldn't complete that request. Please try again later.", token);
+      } catch (sendError) {
+        console.error("Telegram error reply failed", { message: sendError.message });
+      }
+    }
+    // Acknowledge the update to avoid Telegram retry storms. The user receives a safe error message where possible.
+    return json(res, 200, { ok: true, handled: false });
+  }
+}
